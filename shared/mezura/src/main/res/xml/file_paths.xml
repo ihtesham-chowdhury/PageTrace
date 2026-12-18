@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="shared_reading_records"
+        path="shared_reading_records/" />
+    <cache-path
+        name="shared_exports"
+        path="shared_exports/" />
+    <files-path
+        name="app_files"
+        path="." />
+</paths>
