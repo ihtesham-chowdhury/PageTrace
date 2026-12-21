@@ -1,5 +1,11 @@
 package rocks.ndot.widgets.instruments.folio
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -140,7 +146,7 @@ enum class FolioSortOrder(val label: String) {
 
 @Composable
 fun FolioScreen(
-    initialTab: Int = 0,
+    initialTab: Int = -1,
     initialBookId: String? = null,
     prefilledMinutes: Int? = null,
     onNavigateToPomodoro: ((BookItem) -> Unit)? = null,
@@ -204,11 +210,12 @@ fun FolioScreen(
     val fallbackTabIdx = when (savedDefaultTab) {
         "counter", "caliper" -> 1
         "stats" -> 2
+        "sessions" -> 3
         else -> 0
     }
-    var selectedTabIdx by remember { mutableIntStateOf(if (initialTab in 0..2) initialTab else fallbackTabIdx) }
-    val visibleTabs = listOf(0, 1, 2)
-    val tabNames = listOf("Shelf", "Counter", "Stats")
+    var selectedTabIdx by remember { mutableIntStateOf(if (initialTab in 0..3) initialTab else fallbackTabIdx) }
+    val visibleTabs = listOf(0, 1, 2, 3)
+    val tabNames = listOf("Shelf", "Counter", "Stats", "Sessions")
     val tabOptions = visibleTabs.map { tabNames[it] }
     SideEffect {
         Ink.setPageTraceLightMode(BuildConfig.IS_PAGE_TRACE && isPageTraceLightMode)
@@ -224,7 +231,7 @@ fun FolioScreen(
         if (initialBookId != null) {
             selectedBookId = initialBookId
         }
-        if (initialTab in 0..2) {
+        if (initialTab in 0..3) {
             selectedTabIdx = initialTab
         }
         if (prefilledMinutes != null) {
@@ -240,6 +247,16 @@ fun FolioScreen(
     }
     val selectedBook = books.firstOrNull { it.id == selectedBookId } ?: books.firstOrNull()
 
+    val sessionsPrefs = remember(context) { context.getSharedPreferences("sessions_ui", android.content.Context.MODE_PRIVATE) }
+    var sessionsStyle by remember { mutableStateOf(sessionsPrefs.getString("style", "timber") ?: "timber") }
+    val sessionsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var sessionEditorOpen by remember { mutableStateOf(false) }
+    var sessionDefaultDay by remember { androidx.compose.runtime.mutableLongStateOf(java.time.LocalDate.now().toEpochDay()) }
+    var deletedSession by remember { mutableStateOf<ReadingSessionLog?>(null) }
+    LaunchedEffect(deletedSession) {
+        if (deletedSession != null) { kotlinx.coroutines.delay(10000); deletedSession = null }
+    }
+    var sessionEditing by remember { mutableStateOf<rocks.ndot.widgets.instruments.folio.ReadingSessionLog?>(null) }
     var historyOpen by remember { mutableStateOf(false) }
     var historyBook by remember { mutableStateOf<String?>(null) }
     var driveOpen by remember { mutableStateOf(false) }
@@ -369,6 +386,19 @@ fun FolioScreen(
 
     val shelfScrollState = rememberScrollState()
     val headerHeight = if (isSearchActive) 166.dp else 114.dp
+    val chromeDensity = androidx.compose.ui.platform.LocalDensity.current
+    val chromeLimit = with(chromeDensity) { headerHeight.toPx() }
+    var chromeOffset by remember(selectedTabIdx, isSearchActive) { mutableStateOf(0f) }
+    val chromeConnection = remember(selectedTabIdx, chromeLimit) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if ((selectedTabIdx == 3 || (selectedTabIdx == 0 && !isBookcaseView)) && consumed.y != 0f) {
+                    chromeOffset = (chromeOffset - consumed.y).coerceIn(0f, chromeLimit)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -377,7 +407,7 @@ fun FolioScreen(
             .ndotScreenInsets()
     ) {
         // Main View Area (Shelf extends behind the floating liquid glass header!)
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection)) {
             Crossfade(targetState = selectedTabIdx, label = "folioTabCrossfade") { tabIdx ->
                 when (tabIdx) {
                     0 -> { // Shelf
@@ -495,13 +525,24 @@ fun FolioScreen(
                             )
                         }
                     }
+                    3 -> Box(Modifier.fillMaxSize().padding(top = with(chromeDensity) { (chromeLimit - chromeOffset).toDp() }).navigationBarsPadding()
+                        .padding(bottom = rocks.ndot.widgets.kit.NavClearance - 14.dp)) {
+                        rocks.ndot.widgets.instruments.folio.sessions.SessionsScreen(
+                            books = books, logs = sessions, light = BuildConfig.IS_PAGE_TRACE && isPageTraceLightMode, styleKey = sessionsStyle,
+                            onStyle = { sessionsStyle = it; sessionsPrefs.edit().putString("style", it).apply() },
+                            onEdit = { sessionEditing = it; sessionEditorOpen = true },
+                            onAdd = { sessionDefaultDay = it; sessionEditing = null; sessionEditorOpen = true },
+                            undo = deletedSession, onUndo = { deletedSession?.let { row -> runCatching { BookStore.saveHistorySession(context, row) }.onSuccess { deletedSession = null }.onFailure { Toast.makeText(context, it.message ?: "Unable to restore session", Toast.LENGTH_SHORT).show() } } },
+                            listState = sessionsListState
+                        )
+                    }
                 }
             }
         }
 
         // Apple Liquid Glass Reading Header (floats on top of scrolling library!)
         LiquidGlassReadingHeader(
-            modifier = Modifier.align(Alignment.TopCenter)
+            modifier = Modifier.align(Alignment.TopCenter).offset { IntOffset(0, -chromeOffset.toInt()) }
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // App Bar 56dp (below status bar inset)
@@ -594,7 +635,7 @@ fun FolioScreen(
 
                 // NdotSegmented (Shelf | Counter | Stats) - 40dp tall
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    NdotSegmented(
+                    rocks.ndot.widgets.instruments.folio.sessions.ReadingTabs(
                         options = tabOptions,
                         selectedIndex = visibleTabs.indexOf(selectedTabIdx),
                         onSelect = { idx ->
@@ -605,6 +646,7 @@ fun FolioScreen(
                             val key = when (visibleTabs[idx]) {
                                 1 -> "counter"
                                 2 -> "stats"
+                                3 -> "sessions"
                                 else -> "shelf"
                             }
                             AppPrefs.setDefault(context, AppPrefs.KEY_DEFAULT_FOLIO_TAB, key, tabOptions[idx])
@@ -633,6 +675,10 @@ fun FolioScreen(
             }
         }
 
+        if (sessionEditorOpen) rocks.ndot.widgets.instruments.folio.sessions.SessionEditor(
+            books, sessionEditing, sessionDefaultDay, onDeleted = { deletedSession = it },
+            onDismiss = { sessionEditorOpen = false; sessionEditing = null }
+        )
         if (historyOpen) ReadingSessionsSheet(books, sessions, historyBook, onDismiss = { historyOpen = false; historyBook = null })
     if (driveOpen) ReadingDriveSheet(onDismiss = { driveOpen = false })
     // Add Book Sheet
@@ -656,7 +702,7 @@ fun FolioScreen(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
-                BasicText("Reading sessions", Modifier.fillMaxWidth().clickable { showOverflowMenu = false; historyBook = null; historyOpen = true }.padding(14.dp), style = TextStyle(color = Ink.BRASS, fontSize = 15.sp))
+                BasicText("Reading sessions", Modifier.fillMaxWidth().clickable { showOverflowMenu = false; selectedTabIdx = 3 }.padding(14.dp), style = TextStyle(color = Ink.BRASS, fontSize = 15.sp))
 
                     if (BuildConfig.IS_PAGE_TRACE) {
                         BasicText("APPEARANCE  /  1.0.3", style = TextStyle(color = Ink.TEXT_MUTED_V4, fontSize = 10.sp, fontFamily = Fonts.mono, fontWeight = FontWeight.Bold))
