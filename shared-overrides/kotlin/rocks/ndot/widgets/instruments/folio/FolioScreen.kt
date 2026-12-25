@@ -262,6 +262,7 @@ fun FolioScreen(
     var driveOpen by remember { mutableStateOf(false) }
     // Modals
     var showAddSheet by remember { mutableStateOf(false) }
+    var tagging by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var contextBook by remember { mutableStateOf<BookItem?>(null) }
@@ -490,6 +491,7 @@ fun FolioScreen(
                                         )
                                         pendingFocusMinutes = null
                                         if (updated != null) {
+                                            selectedTabIdx = 0
                                             if (!wasCompleted && updated.isCompletedBook) {
                                                 completionFlowState = BookCompletionFlowState.AwaitingStarRating(
                                                     book = updated,
@@ -525,8 +527,7 @@ fun FolioScreen(
                             )
                         }
                     }
-                    3 -> Box(Modifier.fillMaxSize().padding(top = with(chromeDensity) { (chromeLimit - chromeOffset).toDp() }).navigationBarsPadding()
-                        .padding(bottom = rocks.ndot.widgets.kit.NavClearance - 14.dp)) {
+                    3 -> Box(Modifier.fillMaxSize().padding(top = with(chromeDensity) { (chromeLimit - chromeOffset).toDp() })) {
                         rocks.ndot.widgets.instruments.folio.sessions.SessionsScreen(
                             books = books, logs = sessions, light = BuildConfig.IS_PAGE_TRACE && isPageTraceLightMode, styleKey = sessionsStyle,
                             onStyle = { sessionsStyle = it; sessionsPrefs.edit().putString("style", it).apply() },
@@ -633,25 +634,40 @@ fun FolioScreen(
                     }
                 }
 
-                // NdotSegmented (Shelf | Counter | Stats) - 40dp tall
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                // Compact Reading navigation row: [Shelf | Sessions | Stats] + CounterDial seal
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val navRoutes = listOf(0, 3, 2)
+                    val navLabels = listOf("Shelf", "Sessions", "Stats")
                     rocks.ndot.widgets.instruments.folio.sessions.ReadingTabs(
-                        options = tabOptions,
-                        selectedIndex = visibleTabs.indexOf(selectedTabIdx),
+                        options = navLabels,
+                        selectedIndex = navRoutes.indexOf(selectedTabIdx),
                         onSelect = { idx ->
-                            selectedTabIdx = visibleTabs[idx]
+                            selectedTabIdx = navRoutes[idx]
                             Feedback.tick(context)
                         },
-                        onLongPressDefault = default@{ idx ->
-                            val key = when (visibleTabs[idx]) {
-                                1 -> "counter"
-                                2 -> "stats"
+                        onLongPressDefault = { idx ->
+                            val key = when (navRoutes[idx]) {
                                 3 -> "sessions"
+                                2 -> "stats"
                                 else -> "shelf"
                             }
-                            AppPrefs.setDefault(context, AppPrefs.KEY_DEFAULT_FOLIO_TAB, key, tabOptions[idx])
+                            AppPrefs.setDefault(context, AppPrefs.KEY_DEFAULT_FOLIO_TAB, key, navLabels[idx])
                             Feedback.lock(context)
-                            Toast.makeText(context, "${tabOptions[idx]} set as startup tab", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "${navLabels[idx]} set as startup tab", Toast.LENGTH_SHORT).show()
+                        },
+                        light = BuildConfig.IS_PAGE_TRACE && isPageTraceLightMode
+                    )
+                    Spacer(Modifier.weight(1f))
+                    rocks.ndot.widgets.instruments.folio.sessions.CounterDial(
+                        active = selectedTabIdx == 1,
+                        onClick = { selectedTabIdx = 1; Feedback.tick(context) },
+                        onLongClick = {
+                            AppPrefs.setDefault(context, AppPrefs.KEY_DEFAULT_FOLIO_TAB, "counter", "Counter")
+                            Feedback.lock(context)
+                            Toast.makeText(context, "Counter set as startup tab", Toast.LENGTH_SHORT).show()
                         }
                     )
                 }
@@ -695,6 +711,7 @@ fun FolioScreen(
         }
 
         // Overflow Sheet: Universal Library Data & Migration
+        if (tagging) CategoryManager(books) { tagging = false }
         if (showOverflowMenu) {
             NdotSheet(onDismiss = { showOverflowMenu = false }) {
                 Column(
@@ -702,10 +719,9 @@ fun FolioScreen(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
-                BasicText("Reading sessions", Modifier.fillMaxWidth().clickable { showOverflowMenu = false; selectedTabIdx = 3 }.padding(14.dp), style = TextStyle(color = Ink.BRASS, fontSize = 15.sp))
 
                     if (BuildConfig.IS_PAGE_TRACE) {
-                        BasicText("APPEARANCE  /  1.0.3", style = TextStyle(color = Ink.TEXT_MUTED_V4, fontSize = 10.sp, fontFamily = Fonts.mono, fontWeight = FontWeight.Bold))
+                        BasicText("APPEARANCE  /  ${rocks.ndot.widgets.BuildConfig.VERSION_NAME}", style = TextStyle(color = Ink.TEXT_MUTED_V4, fontSize = 10.sp, fontFamily = Fonts.mono, fontWeight = FontWeight.Bold))
                         Spacer(Modifier.height(8.dp))
                         NdotSegmented(
                             options = listOf("Dark", "Light"),
@@ -791,6 +807,11 @@ fun FolioScreen(
                         }
                         Spacer(Modifier.height(16.dp))
                     }
+                    Spacer(Modifier.height(18.dp))
+                    BasicText("Batch edit categories", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(Ink.SURFACE_2).clickable { showOverflowMenu = false; tagging = true }.padding(16.dp),
+                        style = TextStyle(color = Ink.TEXT_WARM, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                    Spacer(Modifier.height(22.dp))
                     BasicText(
                         "LIBRARY DATA & MIGRATION",
                         style = TextStyle(color = Ink.BRASS, fontSize = 13.sp, fontFamily = Fonts.mono, fontWeight = FontWeight.Bold)
@@ -1189,6 +1210,7 @@ fun FolioScreen(
                 onDismiss = { focusBook = null },
                 onSaveSession = { sessionLog ->
                     BookStore.addSession(context, sessionLog)
+                    if (selectedTabIdx == 1) selectedTabIdx = 0
                     val run = rocks.ndot.widgets.instruments.sequence.SequenceEngine.getActiveRun(context)
                     if (run != null && (run.state == rocks.ndot.widgets.instruments.sequence.SequenceState.RUNNING_STEP || run.state == rocks.ndot.widgets.instruments.sequence.SequenceState.PAUSED)) {
                         rocks.ndot.widgets.instruments.sequence.SequenceEngine.onStepCompleted(context, metadata = "Pages ${sessionLog.startPage}–${sessionLog.endPage}")
@@ -1236,6 +1258,7 @@ fun FolioScreen(
                 onDismiss = { logPastBook = null },
                 onSave = { sessionLog ->
                     BookStore.addSession(context, sessionLog)
+                    if (selectedTabIdx == 1) selectedTabIdx = 0
                     val wasCompleted = b.status == BookStatus.COMPLETED
                     val nextCurrentPage = maxOf(b.currentPage, sessionLog.endPage).coerceAtMost(b.totalPages)
                     val isNowCompleted = nextCurrentPage >= b.totalPages && b.totalPages > 0

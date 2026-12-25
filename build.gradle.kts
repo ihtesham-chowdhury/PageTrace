@@ -14,7 +14,7 @@ val localProperties = Properties().apply {
 }
 val mezuraSourcePath = providers.gradleProperty("mezuraSourceDir").orNull
     ?: localProperties.getProperty("mezuraSourceDir")
-    ?: error("Set mezuraSourceDir to the Mezura checkout in local.properties or with -PmezuraSourceDir.")
+    ?: "shared/mezura"
 val mezuraMain = rootProject.file(mezuraSourcePath).resolve("app/src/main")
 require(mezuraMain.resolve("kotlin").isDirectory) {
     "Mezura shared Android sources were not found at ${mezuraMain.absolutePath}."
@@ -55,8 +55,8 @@ android {
         applicationId = "com.instrument.pagetrace"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 12
+        versionName = "1.0.11"
         buildConfigField("boolean", "IS_PAGE_TRACE", "true")
         buildConfigField("String", "READING_APP_NAME", "\"Page Trace\"")
     }
@@ -119,3 +119,4 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     testImplementation("junit:junit:4.13.2")
 }
+
